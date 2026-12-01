@@ -26,11 +26,29 @@ struct PomodoroView: View {
                 .font(.largeTitle)
                 .bold()
                 .opacity(viewModel.isProgressVisible ? 1 : 0)
+
+            Button {
+                viewModel.togglePause()
+            } label: {
+                Label(viewModel.isPaused ? "Resume" : "Pause",
+                      systemImage: viewModel.isPaused ? "play.fill" : "pause.fill")
+                    .font(.title2)
+                    .bold()
+                    .frame(minWidth: 160)
+                    .padding(.vertical, 6)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(viewModel.progressColor)
+            .padding(.top, 20)
+            .padding(.bottom, 40)
+            .opacity(viewModel.isProgressVisible ? 1 : 0)
+            .disabled(!viewModel.isProgressVisible)
         }.frame(maxWidth: .infinity, maxHeight: .infinity).background(viewModel.progressColor.opacity(0.5))
             .task {
                 viewModel.startPomodoroSession()
             }
             .onDisappear {
+                viewModel.stop()
                 print("pomodoro timer dismissed")
             }
     }

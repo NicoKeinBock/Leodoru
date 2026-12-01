@@ -9,7 +9,6 @@ struct PomodoroManager {
         case Rest
     }
 
-    /// Durations in seconds (kept short for testing; use 25 * 60 / 5 * 60 for real sessions).
     let workDuration: Int
     let pauseDuration: Int
     let rounds: Int
@@ -24,7 +23,6 @@ struct PomodoroManager {
         self.pauseDuration = pauseDuration
         self.rounds = max(1, rounds)
 
-        // NotStarted, then Work/Pause pairs, with the last Pause replaced by a long Rest.
         var sequence: [PomodoroState] = [.NotStarted]
         for round in 1...self.rounds {
             sequence.append(.Work)

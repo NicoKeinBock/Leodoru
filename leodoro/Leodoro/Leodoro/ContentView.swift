@@ -17,10 +17,15 @@ struct ContentView: View {
                 .tabItem {
                     Label("Info", systemImage: "info")
                 }
+            SettingsView()
+                .tabItem {
+                    Label("Settings", systemImage: "gearshape")
+                }
         }
     }
 }
 
 #Preview {
     ContentView()
+        .environment(ProgressStore())
 }

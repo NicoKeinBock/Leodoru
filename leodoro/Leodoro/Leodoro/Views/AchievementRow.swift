@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct AchievementRow: View {
+    @Environment(ProgressStore.self) private var progressStore
     let achievement: Achievement
 
     var body: some View {
@@ -10,6 +11,8 @@ struct AchievementRow: View {
                     .resizable()
                     .scaledToFit()
                     .frame(width: UIScreen.main.bounds.width / 3)
+                    .grayscale(progressStore.isUnlocked(achievement) ? 0 : 1)
+                    .opacity(progressStore.isUnlocked(achievement) ? 1 : 0.6)
                 Text(achievement.title)
                     .fontWeight(.bold)
                     .font(.title)
@@ -32,4 +35,5 @@ struct AchievementRow: View {
         AchievementRow(achievement: achievements[0])
         AchievementRow(achievement: achievements[1])
     }
+    .environment(ProgressStore())
 }

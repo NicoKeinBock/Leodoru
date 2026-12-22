@@ -1,8 +1,8 @@
 import Foundation
 
-struct PomodoroManager {
+struct PomodoroManager: Codable {
 
-    enum PomodoroState {
+    enum PomodoroState: String, Codable {
         case NotStarted
         case Work
         case Pause
@@ -59,7 +59,12 @@ struct PomodoroManager {
         state == .Work
     }
 
-    func time() -> Int {
+    /// The phases from the current one up to and including the final rest.
+    var remainingPhases: [PomodoroState] {
+        Array(sequence[currentIndex...])
+    }
+
+    func duration(of state: PomodoroState) -> Int {
         switch state {
             case .NotStarted, .Rest: 0
             case .Pause: pauseDuration
@@ -67,13 +72,26 @@ struct PomodoroManager {
         }
     }
 
+    func time() -> Int {
+        duration(of: state)
+    }
+
     func info() -> String {
         switch state {
             case .NotStarted: "Let's start."
-            case .Pause: "Well done. Take a short 5 minute break."
-            case .Work: "Let's be productive. Stay focused for 25 minutes."
+            case .Pause: "Well done. Take a short break of \(Self.describe(pauseDuration))."
+            case .Work: "Let's be productive. Stay focused for \(Self.describe(workDuration))."
             case .Rest: "Awesome! You finished \(pomodoroFinished) pomodoros. Time for a well deserved 25-30 minute rest."
         }
+    }
+
+    /// "25 minutes", "1 minute", "10 seconds", ...
+    static func describe(_ seconds: Int) -> String {
+        if seconds >= 60 && seconds % 60 == 0 {
+            let minutes = seconds / 60
+            return minutes == 1 ? "1 minute" : "\(minutes) minutes"
+        }
+        return seconds == 1 ? "1 second" : "\(seconds) seconds"
     }
 
     func imageName() -> String {

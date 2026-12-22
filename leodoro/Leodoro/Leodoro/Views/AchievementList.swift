@@ -20,4 +20,5 @@ struct AchievementList: View {
 
 #Preview {
     AchievementList()
+        .environment(ProgressStore())
 }

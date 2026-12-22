@@ -4,6 +4,7 @@ import SwiftUI
 
 struct HomeView: View {
     
+    @Environment(ProgressStore.self) private var progressStore
     @State var timerIsShowing: Bool = false
     
     var body: some View {
@@ -12,7 +13,7 @@ struct HomeView: View {
             HStack {
                 Spacer()
                 VStack {
-                    Text("20\nPoints")
+                    Text("\(progressStore.points)\nPoints")
                         .font(.title)
                         .fontWeight(.bold)
                         .padding(45)
@@ -43,13 +44,20 @@ struct HomeView: View {
             
                 .sheet(isPresented: $timerIsShowing) {
                     NavigationView {
-                        PomodoroView()
+                        PomodoroView(progressStore: progressStore)
                     }
                 }
         }.edgesIgnoringSafeArea(.top)
+            .onAppear {
+                // Reopen a session that was still running when the app was closed.
+                if SessionStorage().load() != nil {
+                    timerIsShowing = true
+                }
+            }
     }
 }
 
 #Preview {
     HomeView()
+        .environment(ProgressStore())
 }

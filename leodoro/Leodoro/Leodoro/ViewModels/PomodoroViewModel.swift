@@ -13,14 +13,23 @@ class PomodoroViewModel {
     var timeLeft: String
     var isProgressVisible: Bool
     var isPaused: Bool
+    /// Achievements unlocked during this session, shown in the view.
+    var unlockedAchievements: [Achievement] = []
 
+    /// When the current phase started (shifted forward by the time spent paused).
     var startDate: Date
 
-    private var timer: Timer?
+    @ObservationIgnored private let progressStore: ProgressStore?
+    @ObservationIgnored private let notifier: PhaseNotifying?
+    @ObservationIgnored private let sessionStorage: SessionStorage?
+    @ObservationIgnored private var timer: Timer?
     /// Seconds already elapsed in the current phase when the timer was paused.
-    private var elapsedBeforePause: TimeInterval = 0
+    @ObservationIgnored private var elapsedBeforePause: TimeInterval = 0
 
-    init(pomodoroManager: PomodoroManager) {
+    init(pomodoroManager: PomodoroManager,
+         progressStore: ProgressStore? = nil,
+         notifier: PhaseNotifying? = nil,
+         sessionStorage: SessionStorage? = nil) {
         isProgressVisible = true
         isPaused = false
 
@@ -34,31 +43,84 @@ class PomodoroViewModel {
         startDate = Date.now
 
         self.pomodoroManager = pomodoroManager
+        self.progressStore = progressStore
+        self.notifier = notifier
+        self.sessionStorage = sessionStorage
     }
 
-    func startPomodoroSession() {
-        startDate = Date.now
+    var isRunning: Bool {
+        pomodoroManager.state == .Work || pomodoroManager.state == .Pause
+    }
+
+    func startPomodoroSession(now: Date = .now) {
+        startDate = now
         isPaused = false
+        isProgressVisible = true
+        progress = 0
+        unlockedAchievements = []
         pomodoroManager.startSession()
         timeLeft = formatTime(time: pomodoroManager.time())
         updateView()
 
+        notifier?.requestAuthorization()
+        scheduleNotifications(now: now)
+        saveSession()
         startTimer()
     }
 
-    func pause() {
-        guard !isPaused, timer != nil else { return }
-        elapsedBeforePause = Date.now.timeIntervalSince(startDate)
-        timer?.invalidate()
-        timer = nil
-        isPaused = true
+    /// Continues the session saved before the app was closed, if there is one; otherwise starts a new one.
+    func restoreOrStartSession(now: Date = .now) {
+        if !restoreSavedSession(now: now) {
+            startPomodoroSession(now: now)
+        }
     }
 
-    func resume() {
+    /// Restores the saved session and catches up on the time that passed since. Returns false if there is none.
+    @discardableResult
+    func restoreSavedSession(now: Date = .now) -> Bool {
+        guard let saved = sessionStorage?.load() else { return false }
+        guard saved.manager.state == .Work || saved.manager.state == .Pause else {
+            sessionStorage?.clear()
+            return false
+        }
+
+        pomodoroManager = saved.manager
+        startDate = saved.startDate
+        isPaused = saved.isPaused
+        elapsedBeforePause = saved.elapsedBeforePause
+        isProgressVisible = true
+        unlockedAchievements = []
+        updateView()
+
+        if isPaused {
+            showProgress(elapsedTime: Int(elapsedBeforePause))
+        } else {
+            tick(now: now)
+            if isRunning {
+                scheduleNotifications(now: now)
+                startTimer()
+            }
+        }
+        return true
+    }
+
+    func pause(now: Date = .now) {
+        guard !isPaused, isRunning else { return }
+        elapsedBeforePause = now.timeIntervalSince(startDate)
+        timer?.invalidate()
+        timer = nil
+        notifier?.cancelAll()
+        isPaused = true
+        saveSession()
+    }
+
+    func resume(now: Date = .now) {
         guard isPaused else { return }
         // Shift the start date so the time spent paused is not counted.
-        startDate = Date.now - elapsedBeforePause
+        startDate = now - elapsedBeforePause
         isPaused = false
+        scheduleNotifications(now: now)
+        saveSession()
         startTimer()
     }
 
@@ -66,43 +128,103 @@ class PomodoroViewModel {
         isPaused ? resume() : pause()
     }
 
+    /// Ends the session: stops the timer, cancels its notifications and forgets the saved session.
     func stop() {
+        stopTimer()
+        notifier?.cancelAll()
+        sessionStorage?.clear()
+    }
+
+    /// Only stops the ticking (e.g. when the view goes away); the session itself keeps going.
+    func stopTimer() {
         timer?.invalidate()
         timer = nil
+    }
+
+    private func saveSession() {
+        guard isRunning else { return }
+        sessionStorage?.save(SavedSession(manager: pomodoroManager,
+                                          startDate: startDate,
+                                          isPaused: isPaused,
+                                          elapsedBeforePause: elapsedBeforePause))
     }
 
     private func startTimer() {
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] timer in
-            self?.tick(timer)
+            self?.tick(now: timer.fireDate)
         }
     }
 
-    private func tick(_ timer: Timer) {
-        let elapsedTime = Int(timer.fireDate.timeIntervalSince(startDate))
-        let timeLeft = pomodoroManager.time() - elapsedTime
+    func tick(now: Date = .now) {
+        guard isRunning, !isPaused else { return }
 
-        print("Timer fired, elapsed time: \(elapsedTime)")
+        var elapsedTime = Int(now.timeIntervalSince(startDate))
 
-        if timeLeft < 0 {
-            let state = pomodoroManager.next()
+        // Catch up on every phase that ended since the last tick
+        // (more than one if the app was in the background).
+        while isRunning && elapsedTime > pomodoroManager.time() {
+            startDate += TimeInterval(pomodoroManager.time())
+            advancePhase()
+            elapsedTime = Int(now.timeIntervalSince(startDate))
+        }
 
-            startDate = Date.now-1
-            progress = 0
-            self.timeLeft = formatTime(time: pomodoroManager.time())
+        guard isRunning else { return }
+        showProgress(elapsedTime: elapsedTime)
+    }
 
-            if state == .Rest {
-                stop()
-                isProgressVisible = false
-            }
+    private func showProgress(elapsedTime: Int) {
+        let duration = pomodoroManager.time()
+        progress = duration == 0 ? 1 : min(1, Double(elapsedTime) / Double(duration))
+        timeLeft = formatTime(time: duration - elapsedTime)
+    }
 
-            updateView()
+    private func advancePhase() {
+        if pomodoroManager.isWorking(), let progressStore {
+            unlockedAchievements += progressStore.recordFinishedPomodoro()
+        }
 
-            print("Pomodoro finished: \(pomodoroManager.pomodoroFinished)")
+        let state = pomodoroManager.next()
+        progress = 0
+        timeLeft = formatTime(time: pomodoroManager.time())
+
+        if state == .Rest {
+            stop()
+            isProgressVisible = false
+            progressStore?.recordFinishedSession()
         } else {
-            progress = elapsedTime >= pomodoroManager.time() ? 1 : Double(elapsedTime)
-            / Double(pomodoroManager.time())
-            self.timeLeft = formatTime(time: timeLeft)
+            saveSession()
+        }
+
+        updateView()
+    }
+
+    /// Schedules one notification for the end of the current phase and of every phase after it,
+    /// so the user is told even while the app is in the background.
+    private func scheduleNotifications(now: Date) {
+        guard let notifier else { return }
+        notifier.cancelAll()
+
+        let phases = pomodoroManager.remainingPhases
+        var secondsUntilEnd = -now.timeIntervalSince(startDate)
+
+        for (index, (phase, nextPhase)) in zip(phases, phases.dropFirst()).enumerated() {
+            secondsUntilEnd += TimeInterval(pomodoroManager.duration(of: phase))
+            guard secondsUntilEnd > 0 else { continue }
+            let (title, body) = notificationText(after: phase, next: nextPhase)
+            notifier.schedule(id: "leodoro.phase.\(index)", after: secondsUntilEnd, title: title, body: body)
+        }
+    }
+
+    func notificationText(after phase: PomodoroManager.PomodoroState,
+                          next: PomodoroManager.PomodoroState) -> (title: String, body: String) {
+        switch (phase, next) {
+            case (.Work, .Rest):
+                ("Session complete!", "You finished all \(pomodoroManager.rounds) pomodoros. Time for a longer rest.")
+            case (.Work, _):
+                ("Pomodoro done 🍅", "Well done. Take a short break.")
+            default:
+                ("Break is over", "Time to focus again.")
         }
     }
 

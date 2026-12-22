@@ -2,7 +2,18 @@ import SwiftUI
 
 struct PomodoroView: View {
 
-    @State var viewModel = PomodoroViewModel(pomodoroManager: PomodoroManager())
+    @Environment(\.dismiss) private var dismiss
+    @State var viewModel: PomodoroViewModel
+    @State private var isStopConfirmationShowing = false
+
+    init(progressStore: ProgressStore? = nil, settings: PomodoroSettings = .load()) {
+        _viewModel = State(initialValue: PomodoroViewModel(
+            pomodoroManager: settings.makeManager(),
+            progressStore: progressStore,
+            notifier: PhaseNotifier(),
+            sessionStorage: SessionStorage()
+        ))
+    }
 
     var body: some View {
         VStack {
@@ -21,6 +32,13 @@ struct PomodoroView: View {
             .padding(60)
 
             Spacer()
+
+            if !viewModel.unlockedAchievements.isEmpty {
+                Text("🏆 Unlocked: " + viewModel.unlockedAchievements.map(\.title).joined(separator: ", "))
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 20)
+            }
 
             Text("\(viewModel.timeLeft)")
                 .font(.largeTitle)
@@ -44,12 +62,37 @@ struct PomodoroView: View {
             .opacity(viewModel.isProgressVisible ? 1 : 0)
             .disabled(!viewModel.isProgressVisible)
         }.frame(maxWidth: .infinity, maxHeight: .infinity).background(viewModel.progressColor.opacity(0.5))
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    if viewModel.isRunning {
+                        Button("Stop", role: .destructive) {
+                            isStopConfirmationShowing = true
+                        }
+                    } else {
+                        Button("Done") {
+                            dismiss()
+                        }
+                    }
+                }
+            }
+            .confirmationDialog("Stop this session?",
+                                isPresented: $isStopConfirmationShowing,
+                                titleVisibility: .visible) {
+                Button("Stop Session", role: .destructive) {
+                    viewModel.stop()
+                    dismiss()
+                }
+                Button("Keep Going", role: .cancel) {}
+            } message: {
+                Text("Pomodoros you already finished are kept.")
+            }
+            // A running session can only be ended with the Stop button, not by swiping the sheet away.
+            .interactiveDismissDisabled(viewModel.isRunning)
             .task {
-                viewModel.startPomodoroSession()
+                viewModel.restoreOrStartSession()
             }
             .onDisappear {
-                viewModel.stop()
-                print("pomodoro timer dismissed")
+                viewModel.stopTimer()
             }
     }
 }
